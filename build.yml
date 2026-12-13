@@ -1,0 +1,60 @@
+name: Build Geode
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: macOS
+          - os: windows-latest
+            name: Windows
+          - os: ubuntu-24.04
+            name: Linux
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxext-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build plugin
+        run: cmake --build build --config Release --target Geode_All --parallel 4
+
+      - name: Run DSP tests
+        run: |
+          cmake --build build --config Release --target geode_dsp_test
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Ad-hoc sign (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --deep -s - build/Geode_artefacts/Release/VST3/Geode.vst3
+          codesign --force --deep -s - build/Geode_artefacts/Release/AU/Geode.component
+
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp -R build/Geode_artefacts/Release/VST3/Geode.vst3 dist/
+          if [ -d build/Geode_artefacts/Release/AU/Geode.component ]; then
+            cp -R build/Geode_artefacts/Release/AU/Geode.component dist/
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Geode-${{ matrix.name }}
+          path: dist
